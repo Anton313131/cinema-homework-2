@@ -1,6 +1,6 @@
-# Start the API with empty in-memory data. In VS Code REST Client, select
-# Send Request above each request in order. Compare the response with the comment.
-# Restart the API before repeating the walkthrough.
+# Start the API with an empty, migrated PostgreSQL database.
+# In VS Code REST Client, select Send Request above each request in order.
+# Use a fresh database before repeating the walkthrough.
 @baseUrl = http://localhost:3000
 @missingId = 00000000-0000-4000-8000-000000000000
 @filmId = {{createFilm.response.body.$.id}}
@@ -23,7 +23,7 @@ GET {{baseUrl}}/docs
 
 ###
 
-# 400. The film needs a release year.
+# 400. Check statusCode, message, and path. The film needs a release year.
 POST {{baseUrl}}/films
 Content-Type: application/json
 
@@ -296,13 +296,13 @@ Content-Type: application/json
 
 ###
 
-# 200. The tied June 8 showings come first in ascending ID order.
-# The June 9 showing comes last. Each item has filmTitle and hallName.
+# 200. Check total = 3, page = 1, and limit = 20. The tied June 8 showings
+# come first in ascending ID order. Each item has filmTitle and hallName.
 GET {{baseUrl}}/showings
 
 ###
 
-# 200. The two Arrival (2016) showings appear in start-time order.
+# 200. Check total = 2. Items contains both Arrival (2016) showings in start-time order.
 GET {{baseUrl}}/showings?filmId={{filmId}}
 
 ###
@@ -322,7 +322,7 @@ GET {{baseUrl}}/showings?filmId={{filmId}}&date={{showingDate}}
 
 ###
 
-# 200. The list is empty for a day without showings.
+# 200. Check total = 0 and items = [] for a day without showings.
 GET {{baseUrl}}/showings?date=2099-06-10
 
 ###
@@ -334,6 +334,57 @@ GET {{baseUrl}}/showings?date=2099-6-8
 
 # 400. The date must be a valid calendar day.
 GET {{baseUrl}}/showings?date=2099-02-30
+
+###
+
+# 200. Check total = 3, page = 1, and limit = 1. June 9 is the only item.
+GET {{baseUrl}}/showings?sort=desc&page=1&limit=1
+
+###
+
+# 200. Check total = 3, page = 2, and limit = 1. The item is the first June 8
+# showing in ascending ID order, even though start times are in descending order.
+GET {{baseUrl}}/showings?sort=desc&page=2&limit=1
+
+###
+
+# 200. Check total = 2 and limit = 1. The item is the second June 8 showing by ID.
+GET {{baseUrl}}/showings?date={{showingDate}}&sort=asc&page=2&limit=1
+
+###
+
+# 200. Check total = 3 and items = []. Page 4 is beyond the last result.
+GET {{baseUrl}}/showings?page=4&limit=1
+
+###
+
+# 400. Page numbers start at 1.
+GET {{baseUrl}}/showings?page=0
+
+###
+
+# 400. Page numbers must be integers.
+GET {{baseUrl}}/showings?page=1.5
+
+###
+
+# 400. A page must allow at least one result.
+GET {{baseUrl}}/showings?limit=0
+
+###
+
+# 400. A page can contain at most 100 results.
+GET {{baseUrl}}/showings?limit=101
+
+###
+
+# 400. The limit must be an integer.
+GET {{baseUrl}}/showings?limit=1.5
+
+###
+
+# 400. Sort must be asc or desc.
+GET {{baseUrl}}/showings?sort=latest
 
 ###
 

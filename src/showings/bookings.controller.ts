@@ -24,6 +24,6 @@ export class BookingsController {
   @ApiNoContentResponse({ description: 'Booking cancelled and seats released' })
   @ApiNotFoundResponse({ description: 'Booking not found' })
   cancel(@Param('id') id: string) {
-    this.showings.cancel(id);
+    return this.showings.cancel(id);
   }
 }

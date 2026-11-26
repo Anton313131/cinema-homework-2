@@ -1,10 +1,11 @@
-import { forwardRef, Module } from '@nestjs/common';
-import { ShowingsModule } from '../showings/showings.module';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { FilmEntity } from './entities/film.entity';
+import { Module } from '@nestjs/common';
 import { FilmsController } from './films.controller';
 import { FilmsService } from './films.service';
 
 @Module({
-  imports: [forwardRef(() => ShowingsModule)],
+  imports: [TypeOrmModule.forFeature([FilmEntity])],
   controllers: [FilmsController],
   providers: [FilmsService],
   exports: [FilmsService],

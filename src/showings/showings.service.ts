@@ -1,48 +1,48 @@
 import {
   BadRequestException,
   ConflictException,
-  Inject,
   Injectable,
   NotFoundException,
-  forwardRef,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { InjectRepository } from '@nestjs/typeorm';
+import { isUUID } from 'class-validator';
+import { DataSource, Repository } from 'typeorm';
+import { isPostgresError } from '../common/postgres-error';
 import { FilmsService } from '../films/films.service';
 import { HallsService } from '../halls/halls.service';
+import { BookingSeatEntity } from './entities/booking-seat.entity';
+import { BookingEntity } from './entities/booking.entity';
+import { ShowingEntity } from './entities/showing.entity';
 import {
   Booking,
   CreateBookingDto,
   CreateShowingDto,
   Showing,
+  ShowingDetails,
+  ShowingPage,
   ShowingQueryDto,
   seatKey,
 } from './showings.dto';
 
 @Injectable()
 export class ShowingsService {
-  private readonly showings: Showing[] = [];
-  private readonly bookings: Booking[] = [];
-
   constructor(
-    @Inject(forwardRef(() => FilmsService))
+    @InjectRepository(ShowingEntity)
+    private readonly showings: Repository<ShowingEntity>,
+    @InjectRepository(BookingEntity)
+    private readonly bookings: Repository<BookingEntity>,
+    @InjectRepository(BookingSeatEntity)
+    private readonly bookingSeats: Repository<BookingSeatEntity>,
     private readonly films: FilmsService,
-    @Inject(forwardRef(() => HallsService))
     private readonly halls: HallsService,
+    private readonly dataSource: DataSource,
   ) {}
 
-  hasFilm(id: string): boolean {
-    return this.showings.some((showing) => showing.filmId === id);
-  }
-
-  hasHall(id: string): boolean {
-    return this.showings.some((showing) => showing.hallId === id);
-  }
-
-  create(input: CreateShowingDto) {
-    if (!this.films.find(input.filmId)) {
+  async create(input: CreateShowingDto): Promise<Showing> {
+    if (!(await this.films.find(input.filmId))) {
       throw new BadRequestException(`Unknown filmId: ${input.filmId}`);
     }
-    if (!this.halls.find(input.hallId)) {
+    if (!(await this.halls.find(input.hallId))) {
       throw new BadRequestException(`Unknown hallId: ${input.hallId}`);
     }
 
@@ -57,106 +57,177 @@ export class ShowingsService {
       );
     }
 
-    const showing = {
-      ...input,
-      id: randomUUID(),
-      startsAt: new Date(timestamp).toISOString(),
+    try {
+      const showing = await this.showings.save(
+        this.showings.create({ ...input, startsAt: new Date(timestamp) }),
+      );
+      return {
+        ...input,
+        id: showing.id,
+        startsAt: showing.startsAt.toISOString(),
+      };
+    } catch (error) {
+      if (isPostgresError(error, '23503', 'showings_film_id_fkey')) {
+        throw new BadRequestException(`Unknown filmId: ${input.filmId}`);
+      }
+      if (isPostgresError(error, '23503', 'showings_hall_id_fkey')) {
+        throw new BadRequestException(`Unknown hallId: ${input.hallId}`);
+      }
+      throw error;
+    }
+  }
+
+  async list({
+    filmId,
+    date,
+    page,
+    limit,
+    sort,
+  }: ShowingQueryDto): Promise<ShowingPage> {
+    if (filmId !== undefined && !isUUID(filmId)) {
+      return { items: [], total: 0, page, limit };
+    }
+    const query = this.showings
+      .createQueryBuilder('showing')
+      .innerJoinAndSelect('showing.film', 'film')
+      .innerJoinAndSelect('showing.hall', 'hall')
+      .orderBy('showing.startsAt', sort === 'asc' ? 'ASC' : 'DESC')
+      .addOrderBy('showing.id', 'ASC')
+      .offset((page - 1) * limit)
+      .limit(limit);
+
+    if (filmId !== undefined) {
+      query.andWhere('showing.filmId = :filmId', { filmId });
+    }
+    if (date !== undefined) {
+      const start = new Date(`${date}T00:00:00.000Z`);
+      const end = new Date(start.getTime() + 86_400_000);
+      query.andWhere('showing.startsAt >= :start AND showing.startsAt < :end', {
+        start,
+        end,
+      });
+    }
+
+    const [showings, total] = await query.getManyAndCount();
+    return {
+      items: showings.map((showing) => this.describe(showing)),
+      total,
+      page,
+      limit,
     };
-    this.showings.push(showing);
-    return showing;
   }
 
-  list({ filmId, date }: ShowingQueryDto) {
-    return this.showings
-      .filter(
-        (showing) =>
-          (filmId === undefined || showing.filmId === filmId) &&
-          (date === undefined || showing.startsAt.startsWith(date)),
-      )
-      .sort(
-        (first, second) =>
-          Date.parse(first.startsAt) - Date.parse(second.startsAt) ||
-          first.id.localeCompare(second.id),
-      )
-      .map((showing) => this.describe(showing));
+  async get(id: string) {
+    return this.describe(await this.findShowing(id));
   }
 
-  get(id: string) {
-    return this.describe(this.findShowing(id));
-  }
-
-  seats(id: string) {
-    const showing = this.findShowing(id);
-    const hall = this.halls.findOne(showing.hallId);
-    const occupied = this.occupiedSeats(id);
+  async seats(id: string) {
+    const { hall } = await this.findShowing(id);
+    const occupied = new Set(
+      (await this.bookingSeats.findBy({ showingId: id })).map(seatKey),
+    );
     return this.halls.layout(hall).map((seat) => ({
       ...seat,
       isBooked: occupied.has(seatKey(seat)),
     }));
   }
 
-  listBookings() {
-    return this.bookings;
+  async listBookings() {
+    const bookings = await this.bookings.find({ relations: { seats: true } });
+    return bookings.map((booking) => this.describeBooking(booking));
   }
 
-  bookingsFor(id: string) {
-    this.findShowing(id);
-    return this.bookings.filter((booking) => booking.showingId === id);
+  async bookingsFor(id: string) {
+    await this.findShowing(id);
+    const bookings = await this.bookings.find({
+      where: { showingId: id },
+      relations: { seats: true },
+    });
+    return bookings.map((booking) => this.describeBooking(booking));
   }
 
-  book(id: string, { seats }: CreateBookingDto) {
-    const showing = this.findShowing(id);
-    const hall = this.halls.findOne(showing.hallId);
+  async book(id: string, { seats }: CreateBookingDto): Promise<Booking> {
+    const { hall, price } = await this.findShowing(id);
     if (
       seats.some(({ row, seat }) => row > hall.rows || seat > hall.seatsPerRow)
     ) {
       throw new BadRequestException('A requested seat is outside the hall');
     }
 
-    const occupied = this.occupiedSeats(id);
-    if (seats.some((seat) => occupied.has(seatKey(seat)))) {
-      throw new ConflictException('A requested seat is already booked');
-    }
-
-    const totalPrice = showing.price * seats.length;
-    if (!Number.isSafeInteger(totalPrice)) {
+    const totalPrice = price * seats.length;
+    if (totalPrice > 2_147_483_647) {
       throw new BadRequestException('The booking total is too large');
     }
 
-    const booking = { id: randomUUID(), showingId: id, seats, totalPrice };
-    this.bookings.push(booking);
-    return booking;
+    try {
+      return await this.dataSource.transaction(async (manager) => {
+        const booking = await manager.save(
+          manager.create(BookingEntity, { showingId: id, totalPrice }),
+        );
+        const orderedSeats = [...seats].sort(
+          (first, second) => first.row - second.row || first.seat - second.seat,
+        );
+        await manager.insert(
+          BookingSeatEntity,
+          orderedSeats.map(({ row, seat }) => ({
+            bookingId: booking.id,
+            showingId: id,
+            row,
+            seat,
+          })),
+        );
+        return { id: booking.id, showingId: id, totalPrice, seats };
+      });
+    } catch (error) {
+      if (
+        isPostgresError(error, '23505', 'booking_seats_showing_position_idx')
+      ) {
+        throw new ConflictException('A requested seat is already booked');
+      }
+      throw error;
+    }
   }
 
-  cancel(id: string): void {
-    const index = this.bookings.findIndex((booking) => booking.id === id);
-    if (index === -1) {
+  async cancel(id: string): Promise<void> {
+    if (!isUUID(id) || !(await this.bookings.delete(id)).affected) {
       throw new NotFoundException(`Booking ${id} was not found`);
     }
-    this.bookings.splice(index, 1);
   }
 
-  private findShowing(id: string): Showing {
-    const showing = this.showings.find((entry) => entry.id === id);
+  private async findShowing(id: string): Promise<ShowingEntity> {
+    const showing = isUUID(id)
+      ? await this.showings.findOne({
+          where: { id },
+          relations: { film: true, hall: true },
+        })
+      : null;
     if (!showing) {
       throw new NotFoundException(`Showing ${id} was not found`);
     }
     return showing;
   }
 
-  private describe({ filmId, hallId, ...showing }: Showing) {
+  private describe(showing: ShowingEntity): ShowingDetails {
     return {
-      ...showing,
-      filmTitle: this.films.findOne(filmId).title,
-      hallName: this.halls.findOne(hallId).name,
+      id: showing.id,
+      startsAt: showing.startsAt.toISOString(),
+      price: showing.price,
+      filmTitle: showing.film.title,
+      hallName: showing.hall.name,
     };
   }
 
-  private occupiedSeats(id: string): Set<string> {
-    return new Set(
-      this.bookings
-        .filter(({ showingId }) => showingId === id)
-        .flatMap(({ seats }) => seats.map(seatKey)),
-    );
+  private describeBooking({
+    id,
+    showingId,
+    totalPrice,
+    seats,
+  }: BookingEntity): Booking {
+    return {
+      id,
+      showingId,
+      totalPrice,
+      seats: seats.map(({ row, seat }) => ({ row, seat })),
+    };
   }
 }

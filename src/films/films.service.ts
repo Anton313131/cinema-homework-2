@@ -1,56 +1,62 @@
-import { randomUUID } from 'node:crypto';
 import {
   ConflictException,
-  forwardRef,
-  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { ShowingsService } from '../showings/showings.service';
+import { InjectRepository } from '@nestjs/typeorm';
+import { isUUID } from 'class-validator';
+import { Repository } from 'typeorm';
+import { isPostgresError } from '../common/postgres-error';
+import { FilmEntity } from './entities/film.entity';
 import type { CreateFilmDto, Film, UpdateFilmDto } from './films.dto';
 
 @Injectable()
 export class FilmsService {
-  private readonly films: Film[] = [];
-
   constructor(
-    @Inject(forwardRef(() => ShowingsService))
-    private readonly showings: ShowingsService,
+    @InjectRepository(FilmEntity)
+    private readonly films: Repository<FilmEntity>,
   ) {}
 
-  create(input: CreateFilmDto): Film {
-    const film: Film = { ...input, id: randomUUID() };
-    this.films.push(film);
-    return film;
+  create(input: CreateFilmDto): Promise<Film> {
+    return this.films.save(this.films.create(input));
   }
 
-  findAll(): Film[] {
-    return [...this.films];
+  findAll(): Promise<Film[]> {
+    return this.films.find();
   }
 
-  find(id: string): Film | undefined {
-    return this.films.find((film) => film.id === id);
+  find(id: string): Promise<Film | null> {
+    return isUUID(id) ? this.films.findOneBy({ id }) : Promise.resolve(null);
   }
 
-  findOne(id: string): Film {
-    const film = this.find(id);
+  async findOne(id: string): Promise<Film> {
+    const film = await this.find(id);
     if (!film) {
       throw new NotFoundException(`Film ${id} does not exist`);
     }
     return film;
   }
 
-  update(id: string, input: UpdateFilmDto): Film {
-    const film = this.findOne(id);
-    Object.assign(film, input);
-    return film;
+  async update(id: string, input: UpdateFilmDto): Promise<Film> {
+    if (
+      isUUID(id) &&
+      Object.values(input).some((value) => value !== undefined)
+    ) {
+      await this.films.update(id, input);
+    }
+    return this.findOne(id);
   }
 
-  remove(id: string): void {
-    const film = this.findOne(id);
-    if (this.showings.hasFilm(id)) {
-      throw new ConflictException(`Showings reference film ${id}`);
+  async remove(id: string): Promise<void> {
+    try {
+      if (!isUUID(id) || !(await this.films.delete(id)).affected) {
+        throw new NotFoundException(`Film ${id} does not exist`);
+      }
+    } catch (error) {
+      if (isPostgresError(error, '23503', 'showings_film_id_fkey')) {
+        throw new ConflictException(`Showings reference film ${id}`);
+      }
+      throw error;
     }
-    this.films.splice(this.films.indexOf(film), 1);
   }
 }

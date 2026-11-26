@@ -1,13 +1,15 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayNotEmpty,
   ArrayUnique,
   IsArray,
   IsDateString,
+  IsIn,
   IsInt,
   IsObject,
   IsString,
   Matches,
+  Max,
   Min,
   ValidateIf,
   ValidateNested,
@@ -38,6 +40,7 @@ export class CreateShowingDto {
   })
   @IsInt()
   @Min(1)
+  @Max(2_147_483_647)
   price!: number;
 }
 
@@ -52,6 +55,35 @@ export class ShowingQueryDto {
   @IsDateString({ strict: true })
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   date?: string;
+
+  @ApiPropertyOptional({ type: 'integer', minimum: 1, default: 1 })
+  @Transform(({ value }: { value: unknown }) => parsePageNumber(value))
+  @IsInt()
+  @Min(1)
+  @Max(Number.MAX_SAFE_INTEGER)
+  page = 1;
+
+  @ApiPropertyOptional({
+    type: 'integer',
+    minimum: 1,
+    maximum: 100,
+    default: 20,
+  })
+  @Transform(({ value }: { value: unknown }) => parsePageNumber(value))
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit = 20;
+
+  @ApiPropertyOptional({ enum: ['asc', 'desc'], default: 'asc' })
+  @IsIn(['asc', 'desc'])
+  sort: 'asc' | 'desc' = 'asc';
+}
+
+function parsePageNumber(value: unknown): number {
+  return typeof value === 'string' && /^\d+$/.test(value)
+    ? Number(value)
+    : Number.NaN;
 }
 
 export class CreateBookingDto {
@@ -83,6 +115,20 @@ export class ShowingDetails extends OmitType(Showing, ['filmId', 'hallId']) {
 
   @ApiProperty()
   hallName!: string;
+}
+
+export class ShowingPage {
+  @ApiProperty({ type: [ShowingDetails] })
+  items!: ShowingDetails[];
+
+  @ApiProperty({ type: 'integer' })
+  total!: number;
+
+  @ApiProperty({ type: 'integer' })
+  page!: number;
+
+  @ApiProperty({ type: 'integer' })
+  limit!: number;
 }
 
 export class ShowingSeat extends Seat {

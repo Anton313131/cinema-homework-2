@@ -29,21 +29,21 @@ export class HallsController {
   @ApiCreatedResponse({ type: Hall })
   @ApiBadRequestResponse({ description: 'Invalid hall fields' })
   @ApiConflictResponse({ description: 'Hall name already exists' })
-  create(@Body() input: CreateHallDto): Hall {
+  create(@Body() input: CreateHallDto): Promise<Hall> {
     return this.halls.create(input);
   }
 
   @Get()
   @ApiOkResponse({ type: [Hall] })
-  findAll(): Hall[] {
+  findAll(): Promise<Hall[]> {
     return this.halls.findAll();
   }
 
   @Get(':id')
   @ApiOkResponse({ type: HallWithSeats })
   @ApiNotFoundResponse({ description: 'Hall does not exist' })
-  findOne(@Param('id') id: string): HallWithSeats {
-    const hall = this.halls.findOne(id);
+  async findOne(@Param('id') id: string): Promise<HallWithSeats> {
+    const hall = await this.halls.findOne(id);
     return { ...hall, seats: this.halls.layout(hall) };
   }
 
@@ -52,7 +52,7 @@ export class HallsController {
   @ApiNoContentResponse({ description: 'Hall deleted' })
   @ApiNotFoundResponse({ description: 'Hall does not exist' })
   @ApiConflictResponse({ description: 'Showings reference this hall' })
-  remove(@Param('id') id: string): void {
-    this.halls.remove(id);
+  remove(@Param('id') id: string): Promise<void> {
+    return this.halls.remove(id);
   }
 }

@@ -29,20 +29,20 @@ export class FilmsController {
   @Post()
   @ApiCreatedResponse({ type: Film })
   @ApiBadRequestResponse({ description: 'Invalid film fields' })
-  create(@Body() input: CreateFilmDto): Film {
+  create(@Body() input: CreateFilmDto): Promise<Film> {
     return this.films.create(input);
   }
 
   @Get()
   @ApiOkResponse({ type: [Film] })
-  findAll(): Film[] {
+  findAll(): Promise<Film[]> {
     return this.films.findAll();
   }
 
   @Get(':id')
   @ApiOkResponse({ type: Film })
   @ApiNotFoundResponse({ description: 'Film does not exist' })
-  findOne(@Param('id') id: string): Film {
+  findOne(@Param('id') id: string): Promise<Film> {
     return this.films.findOne(id);
   }
 
@@ -50,7 +50,7 @@ export class FilmsController {
   @ApiOkResponse({ type: Film })
   @ApiBadRequestResponse({ description: 'Invalid film fields' })
   @ApiNotFoundResponse({ description: 'Film does not exist' })
-  update(@Param('id') id: string, @Body() input: UpdateFilmDto): Film {
+  update(@Param('id') id: string, @Body() input: UpdateFilmDto): Promise<Film> {
     return this.films.update(id, input);
   }
 
@@ -59,7 +59,7 @@ export class FilmsController {
   @ApiNoContentResponse({ description: 'Film deleted' })
   @ApiNotFoundResponse({ description: 'Film does not exist' })
   @ApiConflictResponse({ description: 'Showings reference this film' })
-  remove(@Param('id') id: string): void {
-    this.films.remove(id);
+  remove(@Param('id') id: string): Promise<void> {
+    return this.films.remove(id);
   }
 }

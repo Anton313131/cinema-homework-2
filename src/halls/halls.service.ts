@@ -1,44 +1,43 @@
-import { randomUUID } from 'node:crypto';
 import {
   ConflictException,
-  forwardRef,
-  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { ShowingsService } from '../showings/showings.service';
+import { InjectRepository } from '@nestjs/typeorm';
+import { isUUID } from 'class-validator';
+import { Repository } from 'typeorm';
+import { isPostgresError } from '../common/postgres-error';
+import { HallEntity } from './entities/hall.entity';
 import type { CreateHallDto, Hall, Seat } from './halls.dto';
-
-export type { Seat } from './halls.dto';
 
 @Injectable()
 export class HallsService {
-  private readonly halls: Hall[] = [];
-
   constructor(
-    @Inject(forwardRef(() => ShowingsService))
-    private readonly showings: ShowingsService,
+    @InjectRepository(HallEntity)
+    private readonly halls: Repository<HallEntity>,
   ) {}
 
-  create(input: CreateHallDto): Hall {
-    if (this.halls.some((hall) => hall.name === input.name)) {
-      throw new ConflictException(`Hall name "${input.name}" already exists`);
+  async create(input: CreateHallDto): Promise<Hall> {
+    try {
+      return await this.halls.save(this.halls.create(input));
+    } catch (error) {
+      if (isPostgresError(error, '23505', 'halls_name_key')) {
+        throw new ConflictException(`Hall name "${input.name}" already exists`);
+      }
+      throw error;
     }
-    const hall: Hall = { ...input, id: randomUUID() };
-    this.halls.push(hall);
-    return hall;
   }
 
-  findAll(): Hall[] {
-    return [...this.halls];
+  findAll(): Promise<Hall[]> {
+    return this.halls.find();
   }
 
-  find(id: string): Hall | undefined {
-    return this.halls.find((hall) => hall.id === id);
+  find(id: string): Promise<Hall | null> {
+    return isUUID(id) ? this.halls.findOneBy({ id }) : Promise.resolve(null);
   }
 
-  findOne(id: string): Hall {
-    const hall = this.find(id);
+  async findOne(id: string): Promise<Hall> {
+    const hall = await this.find(id);
     if (!hall) {
       throw new NotFoundException(`Hall ${id} does not exist`);
     }
@@ -55,11 +54,16 @@ export class HallsService {
     return seats;
   }
 
-  remove(id: string): void {
-    const hall = this.findOne(id);
-    if (this.showings.hasHall(id)) {
-      throw new ConflictException(`Showings reference hall ${id}`);
+  async remove(id: string): Promise<void> {
+    try {
+      if (!isUUID(id) || !(await this.halls.delete(id)).affected) {
+        throw new NotFoundException(`Hall ${id} does not exist`);
+      }
+    } catch (error) {
+      if (isPostgresError(error, '23503', 'showings_hall_id_fkey')) {
+        throw new ConflictException(`Showings reference hall ${id}`);
+      }
+      throw error;
     }
-    this.halls.splice(this.halls.indexOf(hall), 1);
   }
 }

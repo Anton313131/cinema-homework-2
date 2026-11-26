@@ -13,6 +13,7 @@ import {
   CreateShowingDto,
   Showing,
   ShowingDetails,
+  ShowingPage,
   ShowingQueryDto,
   ShowingSeat,
 } from './showings.dto';
@@ -34,8 +35,8 @@ export class ShowingsController {
 
   @Get()
   @ApiOkResponse({
-    type: [ShowingDetails],
-    description: 'Matching showings in start time and ID order',
+    type: ShowingPage,
+    description: 'Page of matching showings in start time and ID order',
   })
   @ApiBadRequestResponse({ description: 'Invalid query parameters' })
   list(@Query() query: ShowingQueryDto) {
